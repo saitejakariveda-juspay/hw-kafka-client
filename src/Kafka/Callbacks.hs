@@ -8,7 +8,9 @@ module Kafka.Callbacks
 )
 where
 
+import Control.Concurrent (rtsSupportsBoundThreads)
 import Control.Exception (SomeException, displayException, try)
+import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -68,9 +70,9 @@ statsCallback callback =
 -- if set. Return 'Left' with a reason when no token can be made: librdkafka reports it through
 -- 'errorCallback' and asks again later.
 --
--- Unlike other callbacks it runs on librdkafka's background thread, not while the client polls,
--- so the token is refreshed even when an idle client does not poll. It needs the threaded
--- runtime; keep it quick.
+-- With the threaded runtime it runs on librdkafka's background thread, not while the client
+-- polls, so the token is refreshed even when an idle client does not poll. Without it, it runs
+-- while the client polls, like other callbacks. Either way, keep it quick.
 --
 -- ==== __Examples__
 --
@@ -84,8 +86,9 @@ oauthbearerTokenRefreshCallback :: (Maybe ByteString -> IO (Either Text OAuthBea
 oauthbearerTokenRefreshCallback callback =
   Callback $ \k -> do
     rdKafkaConfSetOAuthBearerTokenRefreshCb (getRdKafkaConf k) realCb
-    -- a queue of its own, which newProducer and newConsumer hand to the background thread
-    rdKafkaConfEnableSaslQueue (getRdKafkaConf k)
+    -- a queue of its own, which newProducer and newConsumer hand to the background thread;
+    -- only the threaded runtime can take calls from librdkafka's own threads
+    when rtsSupportsBoundThreads $ rdKafkaConfEnableSaslQueue (getRdKafkaConf k)
   where
     realCb kafkaPtr config = do
       -- an exception escaping into librdkafka would kill the process
