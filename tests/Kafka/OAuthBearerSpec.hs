@@ -31,14 +31,17 @@ validToken = OAuthBearerToken
   }
 
 oauthProducer :: (Maybe ByteString -> IO (Either Text OAuthBearerToken)) -> (String -> IO ()) -> IO KafkaProducer
-oauthProducer tokenCallback onError = do
+oauthProducer = oauthProducerWith . oauthbearerTokenRefreshCallback
+
+oauthProducerWith :: Callback -> (String -> IO ()) -> IO KafkaProducer
+oauthProducerWith refreshCallback onError = do
   result <- newProducer $ brokersList [unreachableBroker]
                         <> logLevel KafkaLogEmerg
                         <> extraProps (Map.fromList [ ("security.protocol", "SASL_PLAINTEXT")
                                                     , ("sasl.mechanism", "OAUTHBEARER")
                                                     , ("sasl.oauthbearer.config", "test-config")
                                                     ])
-                        <> setCallback (oauthbearerTokenRefreshCallback tokenCallback)
+                        <> setCallback refreshCallback
                         <> setCallback (errorCallback (\_ message -> onError message))
   either (fail . show) pure result
 
@@ -86,6 +89,12 @@ spec = describe "Kafka.Callbacks.oauthbearerTokenRefreshCallback" $ do
     producer <- oauthProducer (\_ -> tryPutMVar called () >> pure (Right validToken)) (const (pure ()))
     waitWithoutPolling called `shouldReturn` Just ()
     closeProducer producer
+
+  it "is called only while the client polls when the background thread is off" $ do
+    called   <- newEmptyMVar
+    producer <- oauthProducerWith (oauthbearerTokenRefreshCallback' False (\_ -> tryPutMVar called () >> pure (Right validToken))) (const (pure ()))
+    waitWithoutPolling called `shouldReturn` Nothing
+    pollUntilSet producer called `shouldReturn` Just ()
 
   it "accepts a valid token" $ do
     called <- newEmptyMVar

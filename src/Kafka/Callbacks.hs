@@ -4,6 +4,7 @@ module Kafka.Callbacks
 , logCallback
 , statsCallback
 , oauthbearerTokenRefreshCallback
+, oauthbearerTokenRefreshCallback'
 , Callback
 )
 where
@@ -73,6 +74,7 @@ statsCallback callback =
 -- With the threaded runtime it runs on librdkafka's background thread, not while the client
 -- polls, so the token is refreshed even when an idle client does not poll. Without it, it runs
 -- while the client polls, like other callbacks. Either way, keep it quick.
+-- Use 'oauthbearerTokenRefreshCallback'' to turn the background thread off.
 --
 -- ==== __Examples__
 --
@@ -83,12 +85,17 @@ statsCallback callback =
 -- > myTokenCallback :: Maybe ByteString -> IO (Either Text OAuthBearerToken)
 -- > myTokenCallback _ = Right <$> fetchToken
 oauthbearerTokenRefreshCallback :: (Maybe ByteString -> IO (Either Text OAuthBearerToken)) -> Callback
-oauthbearerTokenRefreshCallback callback =
+oauthbearerTokenRefreshCallback = oauthbearerTokenRefreshCallback' True
+
+-- | Like 'oauthbearerTokenRefreshCallback', but 'False' turns the background thread off: the
+-- token is then refreshed only while the client polls, so it can expire on an idle client.
+oauthbearerTokenRefreshCallback' :: Bool -> (Maybe ByteString -> IO (Either Text OAuthBearerToken)) -> Callback
+oauthbearerTokenRefreshCallback' useBackgroundThread callback =
   Callback $ \k -> do
     rdKafkaConfSetOAuthBearerTokenRefreshCb (getRdKafkaConf k) realCb
     -- a queue of its own, which newProducer and newConsumer hand to the background thread;
     -- only the threaded runtime can take calls from librdkafka's own threads
-    when rtsSupportsBoundThreads $ rdKafkaConfEnableSaslQueue (getRdKafkaConf k)
+    when (useBackgroundThread && rtsSupportsBoundThreads) $ rdKafkaConfEnableSaslQueue (getRdKafkaConf k)
   where
     realCb kafkaPtr config = do
       -- an exception escaping into librdkafka would kill the process
